@@ -35,6 +35,7 @@ from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QFrame,
     QListWidget,
@@ -839,16 +840,43 @@ def write_cctv_ass(cues, target: str, width: int = 1920, height: int = 1080) -> 
     return str(path)
 
 
+def extract_asr_audio(source: str, start: float, end, target: str) -> bool:
+    """把任意视频/音频在指定区间内转成 16k 单声道 wav，供 whisper 识别。"""
+    cmd = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error"]
+    if start > 0.01:
+        cmd += ["-ss", f"{start:.3f}"]
+    cmd += ["-i", source]
+    if start > 0.01:
+        cmd += ["-ss", "0"]
+    if end is not None and end > start:
+        cmd += ["-t", f"{end - start:.3f}"]
+    cmd += ["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", target]
+    try:
+        result = subprocess.run(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            creationflags=NO_WINDOW, timeout=1800,
+        )
+    except Exception:
+        return False
+    if result.returncode != 0:
+        return False
+    p = Path(target)
+    return p.exists() and p.stat().st_size > 44
+
+
 class SubtitleWorker(QThread):
-    """离线语音识别：优先使用随包 faster-whisper，失败时给出明确提示。"""
+    """离线语音识别：独立模块，可识别视频原声 / 音频 / 成品的任意区间。"""
 
     progress = Signal(int)
     finished = Signal(bool, str, list)
 
-    def __init__(self, audio_path: str, language: str = "auto"):
+    def __init__(self, source_path: str, language: str = "auto",
+                 start: float = 0.0, end=None):
         super().__init__()
-        self.audio_path = audio_path
+        self.source_path = source_path
         self.language = language
+        self.start_time = max(0.0, float(start or 0.0))
+        self.end_time = end
         self._abort = False
 
     def stop(self):
@@ -860,22 +888,43 @@ class SubtitleWorker(QThread):
         except Exception as exc:
             self.finished.emit(False, f"自动字幕组件不可用：{exc}", [])
             return
+        wav_path = ""
         try:
+            base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+            temp_dir = base / "temp"
+            temp_dir.mkdir(parents=True, exist_ok=True)
+            wav_path = str(temp_dir / f"asr_{os.getpid()}_{int(__import__('time').time() * 1000)}.wav")
+            self.progress.emit(3)
+            if not extract_asr_audio(self.source_path, self.start_time, self.end_time, wav_path):
+                self.finished.emit(False, "无法从该素材中提取音轨", [])
+                return
+            if self._abort:
+                self.finished.emit(False, "已取消", [])
+                return
+
             model_dir = resource_path("models/faster-whisper-base")
             model_ref = str(model_dir) if (model_dir / "model.bin").exists() else "base"
-            self.progress.emit(5)
+            self.progress.emit(10)
             model = WhisperModel(model_ref, device="cpu", compute_type="int8")
             if self._abort:
                 self.finished.emit(False, "已取消", [])
                 return
-            self.progress.emit(20)
+            self.progress.emit(25)
             lang = None if self.language in ("", "auto") else self.language
             segments, _info = model.transcribe(
-                self.audio_path,
+                wav_path,
                 language=lang,
                 beam_size=5,
                 vad_filter=True,
-                condition_on_previous_text=False,
+                # 放宽 VAD，避免长停顿和轻声被当成静音切掉导致检测过短
+                vad_parameters={
+                    "min_silence_duration_ms": 1200,
+                    "speech_pad_ms": 600,
+                    "threshold": 0.35,
+                },
+                no_speech_threshold=0.75,
+                condition_on_previous_text=True,
+                clip_timestamps="0",
             )
             cues = []
             for seg in segments:
@@ -885,17 +934,23 @@ class SubtitleWorker(QThread):
                 text = (seg.text or "").strip()
                 if not text:
                     continue
-                start = max(0.0, float(seg.start))
-                end = max(start + 0.6, float(seg.end))
-                cues.append({"start": round(start, 2), "end": round(end, 2), "text": text})
-                if cues:
-                    self.progress.emit(min(95, 20 + int(len(cues) * 2)))
+                s = max(0.0, float(seg.start)) + self.start_time
+                e = max(s + 0.6, float(seg.end) + self.start_time)
+                cues.append({"start": round(s, 2), "end": round(e, 2), "text": text})
+                self.progress.emit(min(95, 25 + int(len(cues) * 3)))
             if not cues:
-                self.finished.emit(False, "没有识别到语音内容", [])
+                self.finished.emit(False, "该区间没有识别到语音内容", [])
                 return
+            self.progress.emit(100)
             self.finished.emit(True, f"识别完成，共 {len(cues)} 条字幕", cues)
         except Exception as exc:
             self.finished.emit(False, f"字幕识别失败：{exc}", [])
+        finally:
+            if wav_path:
+                try:
+                    Path(wav_path).unlink(missing_ok=True)
+                except Exception:
+                    pass
 
 
 # ---------------------------------------------------------------------------
@@ -1027,8 +1082,8 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("MC 熔炉合成器 · 视频 + 音频")
-        self.resize(1180, 820)
-        self.setMinimumSize(1020, 720)
+        self.resize(1260, 840)
+        self.setMinimumSize(1080, 720)
 
         self.video_path = ""
         self.audio_path = ""
@@ -1046,6 +1101,7 @@ class MainWindow(QMainWindow):
         self.subtitle_cues = []
         self.subtitle_ass = ""
         self.subtitle_worker = None
+        self.subtitle_range_start = None
         self.video_width = 0
         self.video_height = 0
         self._undo_stack = []
@@ -1111,22 +1167,44 @@ class MainWindow(QMainWindow):
         left_lay.addWidget(self.video_vol)
         left_lay.addWidget(self.audio_vol)
 
-        sub_title = QLabel("③ 自动字幕（央视样式 · 居中白字）")
+        sub_title = QLabel("③ 字幕台（独立识别 · 央视样式 · 居中白字）")
         sub_title.setStyleSheet("font-size:13px;font-weight:bold;color:#f0f0f0;margin-top:4px;")
         left_lay.addWidget(sub_title)
+
+        sub_source_row = QHBoxLayout()
+        sub_source_row.setSpacing(6)
+        sub_source_row.addWidget(QLabel("识别音源"))
+        self.sub_source_combo = QComboBox()
+        self.sub_source_combo.addItem("视频原声（只需视频即可识别）", "video")
+        self.sub_source_combo.addItem("新增音频", "audio")
+        self.sub_source_combo.addItem("成品视频（最近一次合成）", "output")
+        self.sub_source_combo.setToolTip(
+            "可脱离合成独立使用：只放入视频即可从视频原声识别字幕"
+        )
+        sub_source_row.addWidget(self.sub_source_combo, 1)
+        left_lay.addLayout(sub_source_row)
 
         sub_row = QHBoxLayout()
         sub_row.setSpacing(6)
         self.sub_burn_check = QCheckBox("烧录字幕")
         self.sub_burn_check.setChecked(True)
-        self.sub_recognize_btn = QPushButton("自动识别")
+        self.sub_recognize_btn = QPushButton("一键识别全片")
+        self.sub_range_start_btn = QPushButton("开始识别")
+        self.sub_range_stop_btn = QPushButton("停止识别")
+        self.sub_range_stop_btn.setEnabled(False)
         self.sub_import_btn = QPushButton("导入 SRT")
         self.sub_clear_btn = QPushButton("清除")
         sub_row.addWidget(self.sub_burn_check)
         sub_row.addWidget(self.sub_recognize_btn)
+        sub_row.addWidget(self.sub_range_start_btn)
+        sub_row.addWidget(self.sub_range_stop_btn)
         sub_row.addWidget(self.sub_import_btn)
         sub_row.addWidget(self.sub_clear_btn)
         left_lay.addLayout(sub_row)
+
+        self.sub_range_hint = QLabel("区间识别：移动播放头到起点点“开始识别”，到终点点“停止识别”（结果追加到字幕轨）")
+        self.sub_range_hint.setStyleSheet("color:#8a8a8a;font-size:10px;")
+        left_lay.addWidget(self.sub_range_hint)
 
         self.subtitle_list = QListWidget()
         self.subtitle_list.setFixedHeight(58)
@@ -1332,6 +1410,8 @@ class MainWindow(QMainWindow):
         self.reset_track_btn.clicked.connect(self.reset_audio_track)
         self.play_from_btn.clicked.connect(self.play_audio_from_playhead)
         self.sub_recognize_btn.clicked.connect(self.recognize_subtitles)
+        self.sub_range_start_btn.clicked.connect(self.mark_subtitle_start)
+        self.sub_range_stop_btn.clicked.connect(self.recognize_subtitle_range)
         self.sub_import_btn.clicked.connect(self.import_srt)
         self.sub_clear_btn.clicked.connect(self.clear_subtitles)
         self.save_project_btn.clicked.connect(self.save_project)
@@ -1357,6 +1437,14 @@ class MainWindow(QMainWindow):
         self.timeline.set_durations(self.duration, self.audio_duration)
         self.left_status.setText("原料已就位，原视频不会被改动")
         self.status_label.setText("状态：就绪")
+        self.sub_recognize_btn.setEnabled(True)
+        self.sub_range_start_btn.setEnabled(True)
+        if self.subtitle_range_start is not None:
+            self.subtitle_range_start = None
+            self.sub_range_stop_btn.setEnabled(False)
+            self.sub_range_hint.setText(
+                "区间识别：移动播放头到起点点“开始识别”，到终点点“停止识别”（结果追加到字幕轨）"
+            )
 
     def on_audio_selected(self, path: str):
         self.audio_path = path
@@ -1459,6 +1547,7 @@ class MainWindow(QMainWindow):
             self.open_btn.setEnabled(True)
             self.open_btn2.setEnabled(True)
             self.player.setSource(QUrl.fromLocalFile(output))
+            self.sub_source_combo.setItemText(2, f"成品视频 · {Path(output).name}")
             self.player_stack.setCurrentIndex(1)
             self.play_btn.setEnabled(True)
             self.stop_btn.setEnabled(True)
@@ -1725,8 +1814,14 @@ class MainWindow(QMainWindow):
             self.video_width, self.video_height,
         )
 
-    def apply_subtitle_cues(self, cues, message: str):
-        self.subtitle_cues = list(cues or [])
+    def apply_subtitle_cues(self, cues, message: str, append: bool = False):
+        new_cues = list(cues or [])
+        if append and self.subtitle_cues:
+            merged = list(self.subtitle_cues) + new_cues
+            merged.sort(key=lambda c: c.get("start", 0.0))
+            self.subtitle_cues = merged
+        else:
+            self.subtitle_cues = new_cues
         self.subtitle_list.clear()
         for cue in self.subtitle_cues:
             self.subtitle_list.addItem(
@@ -1737,27 +1832,109 @@ class MainWindow(QMainWindow):
         self.sub_burn_check.setEnabled(bool(self.subtitle_cues))
         self.status_label.setText(f"状态：{message}")
 
+    def subtitle_source(self):
+        """返回 (路径, 时长, 名称)；字幕识别独立于音频槽。"""
+        kind = self.sub_source_combo.currentData()
+        if kind == "audio":
+            path, duration, name = self.audio_path, self.audio_duration, "新增音频"
+        elif kind == "output":
+            path = self.last_output or self.output_edit.text()
+            if not path or not Path(path).exists():
+                return None, 0, "成品视频"
+            duration, _ = probe_media(path)
+            name = "成品视频"
+        else:
+            path, duration, name = self.video_path, self.duration, "视频原声"
+        if not path or not Path(path).exists():
+            return None, 0, name
+        return path, duration, name
+
+    def _busy_subtitle(self, busy: bool):
+        self.sub_recognize_btn.setEnabled(not busy)
+        self.sub_recognize_btn.setText("识别中…" if busy else "一键识别全片")
+        self.sub_range_start_btn.setEnabled(not busy)
+        self.sub_range_stop_btn.setEnabled(not busy and self.subtitle_range_start is not None)
+        if busy:
+            self.status_label.setText("状态：正在离线识别语音并生成字幕…")
+
     def recognize_subtitles(self):
+        """一键识别整个音源（全片），结果替换当前字幕轨。"""
         if self.subtitle_worker is not None and self.subtitle_worker.isRunning():
             return
-        if not self.audio_path or not Path(self.audio_path).exists():
-            QMessageBox.warning(self, "缺少音频", "请先选择音频文件，再自动识别字幕")
+        path, duration, name = self.subtitle_source()
+        if not path:
+            QMessageBox.warning(
+                self, "缺少素材",
+                "当前音源不可用。可只放入视频，然后选择“视频原声”即可独立识别字幕。",
+            )
             return
-        self.sub_recognize_btn.setEnabled(False)
-        self.sub_recognize_btn.setText("识别中…")
-        self.status_label.setText("状态：正在离线识别语音并生成字幕…")
-        self.subtitle_worker = SubtitleWorker(self.audio_path, "auto")
+        self._busy_subtitle(True)
+        self.subtitle_range_start = None
+        self.sub_range_stop_btn.setEnabled(False)
+        self.sub_range_hint.setText("正在识别全片…")
+        self.subtitle_worker = SubtitleWorker(path, "auto", 0.0, duration or None)
         self.subtitle_worker.progress.connect(
             lambda v: self.status_label.setText(f"状态：字幕识别中… {v}%")
         )
-        self.subtitle_worker.finished.connect(self.on_subtitle_finished)
+        self.subtitle_worker.finished.connect(
+            lambda ok, msg, cues: self.on_subtitle_finished(ok, msg, cues, False)
+        )
         self.subtitle_worker.start()
 
-    def on_subtitle_finished(self, ok: bool, message: str, cues: list):
-        self.sub_recognize_btn.setEnabled(True)
-        self.sub_recognize_btn.setText("自动识别")
+    def mark_subtitle_start(self):
+        if self.subtitle_worker is not None and self.subtitle_worker.isRunning():
+            return
+        path, duration, name = self.subtitle_source()
+        if not path:
+            QMessageBox.warning(self, "缺少素材", "请先选择可识别的素材（视频即可）")
+            return
+        self.subtitle_range_start = round(self.playhead, 2)
+        self.sub_range_stop_btn.setEnabled(True)
+        self.sub_range_hint.setText(
+            f"区间起点 {fmt_time(self.subtitle_range_start * 1000)} · "
+            f"移动播放头到终点后点“停止识别”"
+        )
+        self.status_label.setText(
+            f"状态：已标记识别起点 {self.subtitle_range_start:.1f} 秒"
+        )
+
+    def recognize_subtitle_range(self):
+        if self.subtitle_worker is not None and self.subtitle_worker.isRunning():
+            return
+        if self.subtitle_range_start is None:
+            return
+        path, duration, name = self.subtitle_source()
+        if not path:
+            QMessageBox.warning(self, "缺少素材", "当前音源不可用，无法识别区间")
+            return
+        start = self.subtitle_range_start
+        end = round(max(self.playhead, start + 0.5), 2)
+        if duration and end > duration:
+            end = round(duration, 2)
+        if end <= start:
+            QMessageBox.warning(self, "区间无效", "终点需在起点之后，请先移动播放头")
+            return
+        self._busy_subtitle(True)
+        self.sub_range_hint.setText(
+            f"正在识别 {fmt_time(start * 1000)} → {fmt_time(end * 1000)}…"
+        )
+        self.subtitle_worker = SubtitleWorker(path, "auto", start, end)
+        self.subtitle_worker.progress.connect(
+            lambda v: self.status_label.setText(f"状态：区间字幕识别中… {v}%")
+        )
+        self.subtitle_worker.finished.connect(
+            lambda ok, msg, cues: self.on_subtitle_finished(ok, msg, cues, True)
+        )
+        self.subtitle_worker.start()
+        self.subtitle_range_start = None
+
+    def on_subtitle_finished(self, ok: bool, message: str, cues: list, append: bool = False):
+        self._busy_subtitle(False)
+        self.sub_range_hint.setText(
+            "区间识别：移动播放头到起点点“开始识别”，到终点点“停止识别”（结果追加到字幕轨）"
+        )
         if ok:
-            self.apply_subtitle_cues(cues, message)
+            self.apply_subtitle_cues(cues, message, append=append)
         else:
             self.status_label.setText(f"状态：{message}")
 
@@ -1886,7 +2063,7 @@ def main():
         result = {"ok": False, "message": "缺少音频路径", "cues": []}
         if audio and Path(audio).exists():
             worker = SubtitleWorker(audio, "auto")
-            def collect(ok, message, cues):
+            def collect(ok, message, cues, append=False):
                 result.update(ok=ok, message=message, cues=cues[:2])
             worker.finished.connect(collect)
             worker.run()
