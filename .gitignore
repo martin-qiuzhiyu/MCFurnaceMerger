@@ -1,0 +1,26 @@
+# 大体积成品与依赖（放到 Releases，不进仓库）
+*.exe
+*.zip
+*.whl
+models/*.bin
+models/**/model.bin
+
+# Python 与构建缓存
+__pycache__/
+*.pyc
+build/
+dist/
+.pip-cache/
+wheels/
+temp/
+*.spec
+
+# 测试产物
+test/*.mp4
+test/*.mp3
+test/*.m4a
+test/*.wav
+test/*.flac
+test/*.parquet
+test/*.png
+test/hfdata/
