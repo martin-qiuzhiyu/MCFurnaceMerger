@@ -1,0 +1,62 @@
+# MC 熔炉合成器
+
+> 剪辑，如此简单~
+
+一个 Windows 桌面端音视频合成与轻量剪辑工具：把视频与 MP3/WAV 音频合成带混合音轨的 MP4，也可以直接在时间线上切分、拖动、裁剪音频，自动生成并烧录白字黑边的居中字幕。界面采用 Minecraft 熔炉风格。
+
+![软件界面](README_assets/editor_ui.png)
+
+## 主要功能
+
+- **熔炉式合成界面**：左侧放入视频与音频，中间是流动灰白进度箭头，右侧是成品预览。
+- **双轨时间线**：视频轨 / 音频轨，显示音频波形；可拖动播放头定位、拖动片段调整位置。
+- **轻量剪辑**：片段右键菜单支持「在此处切分 / 删除 / 复制 / 从此刻播放」；片段两端可拖动裁剪，直接改变长度与起始源位置。
+- **撤销 / 重做**、吸附到播放头与整秒、选中高亮、Delete 删除、S 切分、双击轨道播放。
+- **双路音量**：视频原声与新增音频各自独立调节 0%–200%，调低哪一路，成片中对应部分就变小。
+- **自动字幕**：离线语音识别生成字幕，自动判断语言；样式为微软雅黑粗体、纯白字、黑色描边、底部居中，随分辨率自适应，无底色方框；也可导入 SRT 手动修改。
+- **版本命名**：成品默认命名为 `原视频名（熔炼版【1】）.mp4`，每次合成自动递增并跳过已存在文件，原视频始终保留。
+- **工程保存 / 打开**：把视频、音频、音量、片段编排和字幕内容存成 JSON，下次继续编辑。
+- **预览播放**：合成完成后可直接播放、暂停、拖动进度，支持打开成品或定位到文件夹。
+
+## 下载
+
+到 [Releases](https://github.com/martin-qiuzhiyu/MCFurnaceMerger/releases/latest) 下载最新版：
+
+- `MCFurnaceMerger.exe`：单文件主程序，内置 ffmpeg 与语音识别模型，约 373 MB。
+- `MCFurnaceMerger_完整版.zip`：完整包，包含主程序、源码、ffmpeg、模型、测试素材与桌面快捷方式。
+
+适用系统：Windows 10 / 11 64 位。exe 内置运行库，无需额外安装 Python 或 ffmpeg。
+
+## 使用
+
+1. 运行 `MCFurnaceMerger.exe`。
+2. 左侧点击或拖入视频与音频（MP3 / WAV 等）。
+3. 需要字幕时点「自动识别」或「导入 SRT」；需要剪辑时在音频轨上切分、拖动、裁剪片段。
+4. 调节视频原声与新增音频音量，设置成品路径（默认自动按版本命名）。
+5. 点「开始合成」，完成后在右侧预览并打开成品。
+
+## 从源码运行
+
+依赖：Python 3.13、PySide6（Essentials + Addons）、imageio-ffmpeg、faster-whisper、ctranslate2、av、onnxruntime。
+
+```bash
+python -m pip install PySide6-Essentials PySide6-Addons imageio-ffmpeg faster-whisper
+python furnace_merger.py
+```
+
+打包为单文件 exe：
+
+```bash
+python -m PyInstaller --noconfirm --onefile --windowed --name MCFurnaceMerger ^
+  --add-binary "ffmpeg.exe;." ^
+  --add-data "models/faster-whisper-base;models/faster-whisper-base" ^
+  --collect-data faster_whisper ^
+  --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtMultimediaWidgets ^
+  --hidden-import faster_whisper --hidden-import ctranslate2 --hidden-import av ^
+  --hidden-import onnxruntime ^
+  furnace_merger.py
+```
+
+## 许可
+
+仅供个人学习与使用。
