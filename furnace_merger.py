@@ -20,6 +20,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QAction,
     QColor,
     QCursor,
     QDragEnterEvent,
@@ -34,6 +35,7 @@ from PySide6.QtGui import (
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -95,6 +97,761 @@ def runtime_temp_dir() -> Path:
     target = base / "temp"
     target.mkdir(parents=True, exist_ok=True)
     return target
+
+
+class I18N:
+    """轻量界面多语言：中文源文本 -> 当前语言文本。"""
+
+    current = "zh"
+    applying = False
+    native_names = {
+        "zh": "中文",
+        "ja": "日本語",
+        "en": "English",
+        "ru": "Русский",
+    }
+    translations = {
+        "zh": {},
+        "ja": {
+            "⛏  熔炉合成台  <span style='color:#9a9a9a;font-size:11px;'>视频在上 · 音频在下 · 合成成片</span>": "⛏  るつぼ合成台  <span style='color:#9a9a9a;font-size:11px;'>上に動画 · 下に音声 · 合成して完成</span>",
+            "MC 熔炉合成器 · 视频 + 音频": "MC るつぼ合成器 · 動画 + 音声",
+            "① 原料槽": "① 材料スロット",
+            "② 音量调节": "② 音量調整",
+            "③ 字幕台（独立识别 · 央视样式 · 居中白字）": "③ 字幕台（独立認識 · CCTV風 · 中央白字）",
+            "④ 成品路径（自动按版本命名，原视频保留）": "④ 出力先（自動バージョン名、元動画は保持）",
+            "④ 成品预览": "④ 出力プレビュー",
+            "视频素材（上层）": "動画素材（上層）",
+            "音频素材（下层）": "音声素材（下層）",
+            "视频文件 (*.mp4 *.mkv *.avi *.mov *.flv *.webm *.wmv *.m4v)": "動画ファイル (*.mp4 *.mkv *.avi *.mov *.flv *.webm *.wmv *.m4v)",
+            "音频文件 (*.mp3 *.wav *.m4a *.aac *.flac *.ogg)": "音声ファイル (*.mp3 *.wav *.m4a *.aac *.flac *.ogg)",
+            "点击选择，或把文件拖到这里": "クリックして選択、またはここにドラッグ",
+            "选择视频素材（上层）": "動画素材（上層）を選択",
+            "选择音频素材（下层）": "音声素材（下层）を選択",
+            "格式不对": "形式が違います",
+            "不支持": "は対応していません",
+            "无扩展名": "拡張子なし",
+            "视频原声": "動画の元音声",
+            "新增音频": "追加音声",
+            "识别音源": "認識音源",
+            "视频原声（只需视频即可识别）": "動画の元音声（動画のみで認識可）",
+            "成品视频（最近一次合成）": "完成動画（最新の合成）",
+            "成品视频": "完成動画",
+            "可脱离合成独立使用：只放入视频即可从视频原声识别字幕": "合成とは独立して使用可能：動画だけで元音声から字幕を認識できます",
+            "烧录字幕": "字幕を焼き込む",
+            "一键识别全片": "全体を一括認識",
+            "识别中…": "認識中…",
+            "开始识别": "認識開始",
+            "停止识别": "認識停止",
+            "导入 SRT": "SRTを読込",
+            "清除": "クリア",
+            "区间识别：移动播放头到起点点“开始识别”，到终点点“停止识别”（结果追加到字幕轨）｜双击字幕文字可直接修改": "区間認識：再生ヘッドを開始位置で「認識開始」、終了位置で「認識停止」（結果は字幕トラックに追加）｜字幕文字はダブルクリックで直接編集",
+            "双击字幕文字可直接修改；时间不变，修改后自动更新字幕轨和成品": "字幕文字はダブルクリックで直接編集可能。時間は変わらず、字幕トラックと出力に自動反映されます",
+            "尚未识别字幕": "字幕はまだ認識されていません",
+            "双击修改文字，时间保持不变": "ダブルクリックで文字を編集、時間はそのまま",
+            "选择视频后自动生成": "動画選択後に自動生成",
+            "更改": "変更",
+            "▶  开始合成": "▶  合成開始",
+            "⏳ 合成中…": "⏳ 合成中…",
+            "打开成品": "出力を開く",
+            "保存工程": "プロジェクト保存",
+            "打开工程": "プロジェクトを開く",
+            "等待放入原料…": "材料を待っています…",
+            "合成完成后，成品视频会在这里播放": "合成完了後、ここで出力動画を再生できます",
+            "▶ 播放": "▶ 再生",
+            "⏸ 暂停": "⏸ 一時停止",
+            "在文件夹中显示": "フォルダーで表示",
+            "切分": "分割",
+            "删除片段": "セグメント削除",
+            "复制片段": "セグメント複製",
+            "从此刻播放": "この位置から再生",
+            "↶ 撤销": "↶ 元に戻す",
+            "↷ 重做": "↷ やり直し",
+            "还原轨道": "トラックを復元",
+            "提示：拖动片段移动 · 拖两端裁剪 · 右键删除/切分/复制 · 双击轨道播放": "ヒント：ドラッグで移動 · 両端で長さ調整 · 右クリックで削除/分割/複製 · ダブルクリックで再生",
+            "状态：空闲": "状態：待機",
+            "状态：": "状態：",
+            "视频轨": "動画トラック",
+            "音频轨": "音声トラック",
+            "字幕轨": "字幕トラック",
+            "视频": "動画",
+            "片段": "セグメント",
+            "自动识别后显示字幕片段": "認識すると字幕セグメントが表示されます",
+            "在此处切分": "ここで分割",
+            "从此刻播放音频": "この位置から音声を再生",
+            "该视频没有音轨，视频原声调节不可用": "この動画には音声トラックがありません。動画の元音声調整は使用できません",
+            "时长 ": "長さ ",
+            "含原声": "元音声あり",
+            "无原声": "元音声なし",
+            "波形已载入": "波形を読み込みました",
+            "原料已就位，原视频不会被改动": "材料の準備完了。元動画は変更されません",
+            "原料已就位，可以开始合成": "材料の準備完了。合成を開始できます",
+            "状态：就绪": "状態：準備完了",
+            "状态：就绪，可拖动轨道或切分音乐": "状態：準備完了。トラックのドラッグや音楽の分割ができます",
+            "保存成品": "出力を保存",
+            "成品.mp4": "出力.mp4",
+            "MP4 视频 (*.mp4)": "MP4動画 (*.mp4)",
+            "缺少原料": "材料がありません",
+            "请先选择视频文件": "先に動画ファイルを選択してください",
+            "请先选择音频文件": "先に音声ファイルを選択してください",
+            "缺少输出路径": "出力先がありません",
+            "请设置成品保存路径": "出力先を設定してください",
+            "不能覆盖原视频": "元動画を上書きできません",
+            "成品路径不能与原视频相同，原视频会被保留": "出力先は元動画と同じにできません。元動画は保持されます",
+            "状态：熔炉点火中…": "状態：るつぼ点火中…",
+            "状态：正在合成…": "状態：合成中…",
+            "（原视频已保留）": "（元動画は保持）",
+            "合成完成": "合成完了",
+            "已取消": "キャンセルしました",
+            "成品写入失败：": "出力の書き込みに失敗：",
+            "合成失败": "合成失敗",
+            "无法启动 ffmpeg：": "ffmpeg を起動できません：",
+            "ffmpeg 合成失败": "ffmpeg 合成失敗",
+            "退出码": "終了コード",
+            "完整日志：": "完全ログ：",
+            "ffmpeg 未输出错误详情": "ffmpeg はエラー詳細を出力しませんでした",
+            "已撤销": "元に戻しました",
+            "已重做": "やり直しました",
+            "已删除片段": "セグメントを削除しました",
+            "秒": "秒",
+            "已复制片段到右侧": "セグメントを右側に複製しました",
+            "音频轨已编排为": "音声トラックは",
+            "段": "セグメント",
+            "音乐已切分": "音楽を分割しました",
+            "无法切分": "分割できません",
+            "请把播放头拖到音频片段内部，或右键片段选择“在此处切分”。": "再生ヘッドを音声セグメント内に移動するか、右クリックで「ここで分割」を選んでください。",
+            "音频轨已还原为完整音乐": "音声トラックを元の音楽に戻しました",
+            "预览失败": "プレビュー失敗",
+            "无法生成编排预览：": "編排プレビューを生成できません：",
+            "音频编排预览生成失败": "音声編排プレビューの生成に失敗",
+            "缺少音频": "音声がありません",
+            "状态：从 ": "状態：",
+            "秒开始播放音频": "秒から音声を再生",
+            "状态：字幕文字不能为空，已恢复原文": "状態：字幕文字を空にできません。元の文字に戻しました",
+            "状态：已修改第": "状態：",
+            "条字幕文字": "番目の字幕文字を変更しました",
+            "自动字幕组件不可用：": "自動字幕コンポーネントが使用できません：",
+            "无法从该素材中提取音轨": "この素材から音声トラックを抽出できません",
+            "该区间没有识别到语音内容": "この区間では音声が認識されませんでした",
+            "识别完成，共": "認識完了、合計",
+            "条字幕": "件の字幕",
+            "字幕识别失败：": "字幕認識失敗：",
+            "状态：正在离线识别语音并生成字幕…": "状態：オフラインで音声を認識し字幕を生成中…",
+            "缺少素材": "素材がありません",
+            "当前音源不可用。可只放入视频，然后选择“视频原声”即可独立识别字幕。": "現在の音源は使用できません。動画のみを入れ、「動画の元音声」を選べば字幕を単独で認識できます。",
+            "正在识别全片…": "全体を認識中…",
+            "状态：字幕识别中…": "状態：字幕認識中…",
+            "请先选择可识别的素材（视频即可）": "認識可能な素材を選択してください（動画のみで可）",
+            "区间起点 ": "区間開始 ",
+            "移动播放头到终点后点“停止识别”": "再生ヘッドを終了位置に移動して「認識停止」を押してください",
+            "状态：已标记识别起点 ": "状態：認識開始点をマークしました ",
+            "当前音源不可用，无法识别区间": "現在の音源は使用できず、区間を認識できません",
+            "区间无效": "区間が無効です",
+            "终点需在起点之后，请先移动播放头": "終了点は開始点より後にしてください。再生ヘッドを移動してください",
+            "正在识别 ": "認識中 ",
+            "状态：区间字幕识别中…": "状態：区間字幕認識中…",
+            "导入字幕": "字幕を読込",
+            "字幕文件 (*.srt *.txt)": "字幕ファイル (*.srt *.txt)",
+            "读取失败": "読込失敗",
+            "导入失败": "読込失敗",
+            "没有在文件中找到有效的 SRT 字幕": "有効な SRT 字幕が見つかりませんでした",
+            "已导入": "読込みました",
+            "工程已载入": "プロジェクトを読み込みました",
+            "状态：字幕已清除": "状態：字幕をクリアしました",
+            "熔炉工程.json": "るつぼプロジェクト.json",
+            "工程文件 (*.json)": "プロジェクトファイル (*.json)",
+            "状态：工程已保存到": "状態：プロジェクトを保存しました ",
+            "保存失败": "保存失敗",
+            "打开失败": "読込失敗",
+            "状态：工程已载入": "状態：プロジェクトを読み込みました",
+            "熔炼版": "精錬版",
+            "language": "language",
+        },
+        "en": {
+            "⛏  熔炉合成台  <span style='color:#9a9a9a;font-size:11px;'>视频在上 · 音频在下 · 合成成片</span>": "⛏  Furnace Bench  <span style='color:#9a9a9a;font-size:11px;'>Video on top · Audio below · Merge into one</span>",
+            "MC 熔炉合成器 · 视频 + 音频": "MC Furnace Merger · Video + Audio",
+            "① 原料槽": "① Ingredient Slots",
+            "② 音量调节": "② Volume",
+            "③ 字幕台（独立识别 · 央视样式 · 居中白字）": "③ Subtitle Station (standalone · CCTV style · centered white)",
+            "④ 成品路径（自动按版本命名，原视频保留）": "④ Output Path (auto versioning, source kept)",
+            "④ 成品预览": "④ Output Preview",
+            "视频素材（上层）": "Video Source (upper)",
+            "音频素材（下层）": "Audio Source (lower)",
+            "视频文件 (*.mp4 *.mkv *.avi *.mov *.flv *.webm *.wmv *.m4v)": "Video Files (*.mp4 *.mkv *.avi *.mov *.flv *.webm *.wmv *.m4v)",
+            "音频文件 (*.mp3 *.wav *.m4a *.aac *.flac *.ogg)": "Audio Files (*.mp3 *.wav *.m4a *.aac *.flac *.ogg)",
+            "点击选择，或把文件拖到这里": "Click to choose, or drag a file here",
+            "选择视频素材（上层）": "Choose Video Source (upper)",
+            "选择音频素材（下层）": "Choose Audio Source (lower)",
+            "格式不对": "Wrong Format",
+            "不支持": "does not support",
+            "无扩展名": "no extension",
+            "视频原声": "Video Audio",
+            "新增音频": "Added Audio",
+            "识别音源": "Recognition source",
+            "视频原声（只需视频即可识别）": "Video Audio (video only is enough)",
+            "成品视频（最近一次合成）": "Output Video (latest merge)",
+            "成品视频": "Output Video",
+            "可脱离合成独立使用：只放入视频即可从视频原声识别字幕": "Works independently: drop in a video only to recognize subtitles from its audio",
+            "烧录字幕": "Burn subtitles",
+            "一键识别全片": "Recognize All",
+            "识别中…": "Recognizing…",
+            "开始识别": "Start Recognition",
+            "停止识别": "Stop Recognition",
+            "导入 SRT": "Import SRT",
+            "清除": "Clear",
+            "区间识别：移动播放头到起点点“开始识别”，到终点点“停止识别”（结果追加到字幕轨）｜双击字幕文字可直接修改": "Range recognition: move the playhead to the start and click Start, then to the end and click Stop (results append to subtitle track) | Double-click a subtitle to edit it",
+            "双击字幕文字可直接修改；时间不变，修改后自动更新字幕轨和成品": "Double-click subtitle text to edit; timing stays unchanged and updates the track and output automatically",
+            "尚未识别字幕": "No subtitles recognized yet",
+            "双击修改文字，时间保持不变": "Double-click to edit text; timing unchanged",
+            "选择视频后自动生成": "Auto-generated after choosing a video",
+            "更改": "Change",
+            "▶  开始合成": "▶  Start Merge",
+            "⏳ 合成中…": "⏳ Merging…",
+            "打开成品": "Open Output",
+            "保存工程": "Save Project",
+            "打开工程": "Open Project",
+            "等待放入原料…": "Waiting for ingredients…",
+            "合成完成后，成品视频会在这里播放": "The output video will play here after merging",
+            "▶ 播放": "▶ Play",
+            "⏸ 暂停": "⏸ Pause",
+            "在文件夹中显示": "Show in Folder",
+            "切分": "Split",
+            "删除片段": "Delete Clip",
+            "复制片段": "Duplicate Clip",
+            "从此刻播放": "Play From Here",
+            "↶ 撤销": "↶ Undo",
+            "↷ 重做": "↷ Redo",
+            "还原轨道": "Reset Track",
+            "提示：拖动片段移动 · 拖两端裁剪 · 右键删除/切分/复制 · 双击轨道播放": "Tip: drag to move · drag ends to trim · right-click to delete/split/duplicate · double-click to play",
+            "状态：空闲": "Status: Idle",
+            "状态：": "Status: ",
+            "视频轨": "Video Track",
+            "音频轨": "Audio Track",
+            "字幕轨": "Subtitle Track",
+            "视频": "Video",
+            "片段": "Clip",
+            "自动识别后显示字幕片段": "Subtitle clips appear after recognition",
+            "在此处切分": "Split Here",
+            "从此刻播放音频": "Play Audio From Here",
+            "该视频没有音轨，视频原声调节不可用": "This video has no audio track; video audio volume is unavailable",
+            "时长 ": "Duration ",
+            "含原声": "with audio",
+            "无原声": "no audio",
+            "波形已载入": "waveform loaded",
+            "原料已就位，原视频不会被改动": "Ingredients ready; source video will not be changed",
+            "原料已就位，可以开始合成": "Ingredients ready; you can start merging",
+            "状态：就绪": "Status: Ready",
+            "状态：就绪，可拖动轨道或切分音乐": "Status: Ready; drag tracks or split music",
+            "保存成品": "Save Output",
+            "成品.mp4": "Output.mp4",
+            "MP4 视频 (*.mp4)": "MP4 Video (*.mp4)",
+            "缺少原料": "Missing Ingredients",
+            "请先选择视频文件": "Please choose a video file first",
+            "请先选择音频文件": "Please choose an audio file first",
+            "缺少输出路径": "Missing Output Path",
+            "请设置成品保存路径": "Please set an output path",
+            "不能覆盖原视频": "Cannot Overwrite Source Video",
+            "成品路径不能与原视频相同，原视频会被保留": "Output path cannot be the source video; the source will be preserved",
+            "状态：熔炉点火中…": "Status: Lighting the furnace…",
+            "状态：正在合成…": "Status: Merging…",
+            "（原视频已保留）": "(source video preserved)",
+            "合成完成": "Merge complete",
+            "已取消": "Cancelled",
+            "成品写入失败：": "Failed to write output: ",
+            "合成失败": "Merge Failed",
+            "无法启动 ffmpeg：": "Cannot start ffmpeg: ",
+            "ffmpeg 合成失败": "ffmpeg merge failed",
+            "退出码": "exit code",
+            "完整日志：": "Full log: ",
+            "ffmpeg 未输出错误详情": "ffmpeg produced no error details",
+            "已撤销": "Undone",
+            "已重做": "Redone",
+            "已删除片段": "Deleted clip",
+            "秒": "s",
+            "已复制片段到右侧": "Clip duplicated to the right",
+            "音频轨已编排为": "Audio track arranged into",
+            "段": "clips",
+            "音乐已切分": "Music split",
+            "无法切分": "Cannot Split",
+            "请把播放头拖到音频片段内部，或右键片段选择“在此处切分”。": "Move the playhead inside an audio clip, or right-click and choose Split Here.",
+            "音频轨已还原为完整音乐": "Audio track restored to full music",
+            "预览失败": "Preview Failed",
+            "无法生成编排预览：": "Cannot generate arranged preview: ",
+            "音频编排预览生成失败": "Failed to generate audio arrangement preview",
+            "缺少音频": "Missing Audio",
+            "状态：从 ": "Status: play audio from ",
+            "秒开始播放音频": "",
+            "状态：字幕文字不能为空，已恢复原文": "Status: subtitle text cannot be empty; restored original",
+            "状态：已修改第": "Status: updated subtitle #",
+            "条字幕文字": "",
+            "自动字幕组件不可用：": "Subtitle component unavailable: ",
+            "无法从该素材中提取音轨": "Cannot extract audio from this source",
+            "该区间没有识别到语音内容": "No speech recognized in this range",
+            "识别完成，共": "Recognition done, ",
+            "条字幕": "subtitles",
+            "字幕识别失败：": "Subtitle recognition failed: ",
+            "状态：正在离线识别语音并生成字幕…": "Status: offline speech recognition and subtitle generation…",
+            "缺少素材": "Missing Source",
+            "当前音源不可用。可只放入视频，然后选择“视频原声”即可独立识别字幕。": "Current source unavailable. Drop in a video only and choose Video Audio to recognize subtitles independently.",
+            "正在识别全片…": "Recognizing whole video…",
+            "状态：字幕识别中…": "Status: recognizing subtitles…",
+            "请先选择可识别的素材（视频即可）": "Please choose a recognizable source (a video is enough)",
+            "区间起点 ": "Range start ",
+            "移动播放头到终点后点“停止识别”": "Move playhead to the end, then click Stop Recognition",
+            "状态：已标记识别起点 ": "Status: recognition start marked at ",
+            "当前音源不可用，无法识别区间": "Current source unavailable; cannot recognize range",
+            "区间无效": "Invalid Range",
+            "终点需在起点之后，请先移动播放头": "End must be after start; move the playhead first",
+            "正在识别 ": "Recognizing ",
+            "状态：区间字幕识别中…": "Status: recognizing subtitle range…",
+            "导入字幕": "Import Subtitles",
+            "字幕文件 (*.srt *.txt)": "Subtitle Files (*.srt *.txt)",
+            "读取失败": "Read Failed",
+            "导入失败": "Import Failed",
+            "没有在文件中找到有效的 SRT 字幕": "No valid SRT subtitles found in the file",
+            "已导入": "Imported",
+            "工程已载入": "Project loaded",
+            "状态：字幕已清除": "Status: subtitles cleared",
+            "熔炉工程.json": "furnace_project.json",
+            "工程文件 (*.json)": "Project Files (*.json)",
+            "状态：工程已保存到": "Status: project saved to ",
+            "保存失败": "Save Failed",
+            "打开失败": "Open Failed",
+            "状态：工程已载入": "Status: project loaded",
+            "熔炼版": "Refined",
+            "language": "language",
+        },
+        "ru": {
+            "⛏  熔炉合成台  <span style='color:#9a9a9a;font-size:11px;'>视频在上 · 音频在下 · 合成成片</span>": "⛏  Печь synthesis  <span style='color:#9a9a9a;font-size:11px;'>Видео сверху · Аудио снизу · Готовый ролик</span>",
+            "MC 熔炉合成器 · 视频 + 音频": "MC Печь-синтезатор · Видео + Аудио",
+            "① 原料槽": "① Слоты материалов",
+            "② 音量调节": "② Регулировка громкости",
+            "③ 字幕台（独立识别 · 央视样式 · 居中白字）": "③ Субтитры (отдельное распознавание · стиль CCTV · белый по центру)",
+            "④ 成品路径（自动按版本命名，原视频保留）": "④ Путь результата (автонумерация, исходник сохраняется)",
+            "④ 成品预览": "④ Предпросмотр результата",
+            "视频素材（上层）": "Видео (верхний слот)",
+            "音频素材（下层）": "Аудио (нижний слот)",
+            "视频文件 (*.mp4 *.mkv *.avi *.mov *.flv *.webm *.wmv *.m4v)": "Видеофайлы (*.mp4 *.mkv *.avi *.mov *.flv *.webm *.wmv *.m4v)",
+            "音频文件 (*.mp3 *.wav *.m4a *.aac *.flac *.ogg)": "Аудиофайлы (*.mp3 *.wav *.m4a *.aac *.flac *.ogg)",
+            "点击选择，或把文件拖到这里": "Нажмите, чтобы выбрать, или перетащите файл сюда",
+            "选择视频素材（上层）": "Выбрать видео (верхний слот)",
+            "选择音频素材（下层）": "Выбрать аудио (нижний слот)",
+            "格式不对": "Неверный формат",
+            "不支持": "не поддерживает",
+            "无扩展名": "без расширения",
+            "视频原声": "Звук видео",
+            "新增音频": "Добавленное аудио",
+            "识别音源": "Источник распознавания",
+            "视频原声（只需视频即可识别）": "Звук видео (достаточно только видео)",
+            "成品视频（最近一次合成）": "Готовое видео (последняя сборка)",
+            "成品视频": "Готовое видео",
+            "可脱离合成独立使用：只放入视频即可从视频原声识别字幕": "Работает отдельно: достаточно видео, чтобы распознать субтитры по его звуку",
+            "烧录字幕": "Врезать субтитры",
+            "一键识别全片": "Распознать всё",
+            "识别中…": "Распознавание…",
+            "开始识别": "Начать распознавание",
+            "停止识别": "Остановить распознавание",
+            "导入 SRT": "Импорт SRT",
+            "清除": "Очистить",
+            "区间识别：移动播放头到起点点“开始识别”，到终点点“停止识别”（结果追加到字幕轨）｜双击字幕文字可直接修改": "Распознавание участка: поставьте курсор в начало, нажмите «Начать», затем в конец и «Остановить» (результат добавляется в дорожку субтитров) | Двойной щелчок по тексту — редактирование",
+            "双击字幕文字可直接修改；时间不变，修改后自动更新字幕轨和成品": "Двойной щелчок по субтитру редактирует текст; время не меняется, дорожка и результат обновляются автоматически",
+            "尚未识别字幕": "Субтитры ещё не распознаны",
+            "双击修改文字，时间保持不变": "Двойной щелчок — изменить текст, время сохраняется",
+            "选择视频后自动生成": "Создаётся автоматически после выбора видео",
+            "更改": "Изменить",
+            "▶  开始合成": "▶  Начать сборку",
+            "⏳ 合成中…": "⏳ Сборка…",
+            "打开成品": "Открыть результат",
+            "保存工程": "Сохранить проект",
+            "打开工程": "Открыть проект",
+            "等待放入原料…": "Ожидание материалов…",
+            "合成完成后，成品视频会在这里播放": "После сборки здесь воспроизведётся результат",
+            "▶ 播放": "▶ Воспроизвести",
+            "⏸ 暂停": "⏸ Пауза",
+            "在文件夹中显示": "Показать в папке",
+            "切分": "Разделить",
+            "删除片段": "Удалить фрагмент",
+            "复制片段": "Дублировать фрагмент",
+            "从此刻播放": "Воспроизвести отсюда",
+            "↶ 撤销": "↶ Отменить",
+            "↷ 重做": "↷ Повторить",
+            "还原轨道": "Восстановить дорожку",
+            "提示：拖动片段移动 · 拖两端裁剪 · 右键删除/切分/复制 · 双击轨道播放": "Подсказка: перетаскивание — перемещение · края — обрезка · правый клик — удалить/разделить/дублировать · двойной клик — воспроизвести",
+            "状态：空闲": "Статус: Ожидание",
+            "状态：": "Статус: ",
+            "视频轨": "Видеодорожка",
+            "音频轨": "Аудиодорожка",
+            "字幕轨": "Дорожка субтитров",
+            "视频": "Видео",
+            "片段": "Фрагмент",
+            "自动识别后显示字幕片段": "Фрагменты субтитров появятся после распознавания",
+            "在此处切分": "Разделить здесь",
+            "从此刻播放音频": "Воспроизвести аудио отсюда",
+            "该视频没有音轨，视频原声调节不可用": "У этого видео нет аудиодорожки; регулятор звука видео недоступен",
+            "时长 ": "Длительность ",
+            "含原声": "со звуком",
+            "无原声": "без звука",
+            "波形已载入": "волна загружена",
+            "原料已就位，原视频不会被改动": "Материалы готовы; исходное видео не изменится",
+            "原料已就位，可以开始合成": "Материалы готовы; можно начинать сборку",
+            "状态：就绪": "Статус: Готово",
+            "状态：就绪，可拖动轨道或切分音乐": "Статус: Готово; можно двигать дорожки или делить музыку",
+            "保存成品": "Сохранить результат",
+            "成品.mp4": "Результат.mp4",
+            "MP4 视频 (*.mp4)": "MP4 видео (*.mp4)",
+            "缺少原料": "Нет материалов",
+            "请先选择视频文件": "Сначала выберите видеофайл",
+            "请先选择音频文件": "Сначала выберите аудиофайл",
+            "缺少输出路径": "Нет пути результата",
+            "请设置成品保存路径": "Укажите путь сохранения",
+            "不能覆盖原视频": "Нельзя перезаписать исходное видео",
+            "成品路径不能与原视频相同，原视频会被保留": "Путь результата не должен совпадать с исходным видео; исходник сохраняется",
+            "状态：熔炉点火中…": "Статус: розжиг печи…",
+            "状态：正在合成…": "Статус: сборка…",
+            "（原视频已保留）": "(исходное видео сохранено)",
+            "合成完成": "Сборка завершена",
+            "已取消": "Отменено",
+            "成品写入失败：": "Не удалось записать результат: ",
+            "合成失败": "Ошибка сборки",
+            "无法启动 ffmpeg：": "Не удалось запустить ffmpeg: ",
+            "ffmpeg 合成失败": "ffmpeg: ошибка сборки",
+            "退出码": "код выхода",
+            "完整日志：": "Полный лог: ",
+            "ffmpeg 未输出错误详情": "ffmpeg не вывел подробности ошибки",
+            "已撤销": "Отменено",
+            "已重做": "Повторено",
+            "已删除片段": "Фрагмент удалён",
+            "秒": "с",
+            "已复制片段到右侧": "Фрагмент продублирован вправо",
+            "音频轨已编排为": "Аудиодорожка собрана в",
+            "段": "фрагментов",
+            "音乐已切分": "Музыка разделена",
+            "无法切分": "Нельзя разделить",
+            "请把播放头拖到音频片段内部，或右键片段选择“在此处切分”。": "Переместите курсор внутрь аудиофрагмента или нажмите правой кнопкой и выберите «Разделить здесь».",
+            "音频轨已还原为完整音乐": "Аудиодорожка восстановлена полностью",
+            "预览失败": "Ошибка предпросмотра",
+            "无法生成编排预览：": "Не удалось создать предпросмотр: ",
+            "音频编排预览生成失败": "Не удалось создать предпросмотр аудио",
+            "缺少音频": "Нет аудио",
+            "状态：从 ": "Статус: воспроизведение аудио с ",
+            "秒开始播放音频": "",
+            "状态：字幕文字不能为空，已恢复原文": "Статус: текст субтитра не может быть пустым; восстановлен исходный",
+            "状态：已修改第": "Статус: изменён субтитр №",
+            "条字幕文字": "",
+            "自动字幕组件不可用：": "Компонент субтитров недоступен: ",
+            "无法从该素材中提取音轨": "Не удалось извлечь аудио из материала",
+            "该区间没有识别到语音内容": "В этом интервале речь не распознана",
+            "识别完成，共": "Распознавание завершено, ",
+            "条字幕": "субтитров",
+            "字幕识别失败：": "Ошибка распознавания субтитров: ",
+            "状态：正在离线识别语音并生成字幕…": "Статус: автономное распознавание речи и создание субтитров…",
+            "缺少素材": "Нет материала",
+            "当前音源不可用。可只放入视频，然后选择“视频原声”即可独立识别字幕。": "Текущий источник недоступен. Достаточно видео: выберите «Звук видео» для отдельного распознавания.",
+            "正在识别全片…": "Распознавание всего видео…",
+            "状态：字幕识别中…": "Статус: распознавание субтитров…",
+            "请先选择可识别的素材（视频即可）": "Выберите материал для распознавания (достаточно видео)",
+            "区间起点 ": "Начало интервала ",
+            "移动播放头到终点后点“停止识别”": "Переместите курсор в конец и нажмите «Остановить»",
+            "状态：已标记识别起点 ": "Статус: начало интервала отмечено на ",
+            "当前音源不可用，无法识别区间": "Источник недоступен; нельзя распознать интервал",
+            "区间无效": "Неверный интервал",
+            "终点需在起点之后，请先移动播放头": "Конец должен быть после начала; сначала переместите курсор",
+            "正在识别 ": "Распознавание ",
+            "状态：区间字幕识别中…": "Статус: распознавание интервала…",
+            "导入字幕": "Импорт субтитров",
+            "字幕文件 (*.srt *.txt)": "Файлы субтитров (*.srt *.txt)",
+            "读取失败": "Ошибка чтения",
+            "导入失败": "Ошибка импорта",
+            "没有在文件中找到有效的 SRT 字幕": "В файле не найдены корректные SRT-субтитры",
+            "已导入": "Импортировано",
+            "工程已载入": "Проект загружен",
+            "状态：字幕已清除": "Статус: субтитры очищены",
+            "熔炉工程.json": "furnace_project.json",
+            "工程文件 (*.json)": "Файлы проекта (*.json)",
+            "状态：工程已保存到": "Статус: проект сохранён в ",
+            "保存失败": "Ошибка сохранения",
+            "打开失败": "Ошибка открытия",
+            "状态：工程已载入": "Статус: проект загружен",
+            "熔炼版": "Рафинированная",
+            "language": "language",
+        },
+    }
+
+    @classmethod
+    def set(cls, code: str):
+        if code in cls.translations:
+            cls.current = code
+
+    @classmethod
+    def translate(cls, text):
+        if not isinstance(text, str) or not text:
+            return text
+        if cls.current == "zh":
+            return text
+        table = cls.translations.get(cls.current, {})
+        if text in table:
+            return table[text]
+        result = text
+        for key in sorted((k for k in table if len(k) >= 2), key=len, reverse=True):
+            if key in result:
+                result = result.replace(key, table[key])
+        return result
+
+
+def language_settings_path() -> Path:
+    base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    return base / "settings.json"
+
+
+def load_language_setting() -> str:
+    try:
+        data = json.loads(language_settings_path().read_text(encoding="utf-8"))
+        code = data.get("language", "zh")
+        return code if code in I18N.translations else "zh"
+    except Exception:
+        return "zh"
+
+
+def save_language_setting(code: str):
+    try:
+        path = language_settings_path()
+        data = {}
+        if path.exists():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                data = {}
+        data["language"] = code
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+I18N.current = load_language_setting()
+
+_PATCHED = {}
+
+
+def _get_i18n_source(obj, prop: str, default=None):
+    """QObject 用 Qt property，QListWidgetItem 等非 QObject 用 Python 属性。"""
+    if hasattr(obj, "property"):
+        value = obj.property(prop)
+    else:
+        value = getattr(obj, prop, None)
+    return default if value is None else value
+
+
+def _set_i18n_source(obj, prop: str, value):
+    if hasattr(obj, "setProperty"):
+        obj.setProperty(prop, value)
+    else:
+        setattr(obj, prop, value)
+
+
+def _i18n_value(obj, prop: str, text):
+    if I18N.applying:
+        src = _get_i18n_source(obj, prop)
+        return I18N.translate(src) if src is not None else text
+    _set_i18n_source(obj, prop, text)
+    return I18N.translate(text)
+
+
+def _patch_text_setter(cls, prop="_i18n_text_src"):
+    original = getattr(cls, "setText")
+    _PATCHED[(cls.__name__, "setText")] = original
+
+    def setText(self, text, *args, **kwargs):
+        return original(self, _i18n_value(self, prop, text), *args, **kwargs)
+
+    cls.setText = setText
+
+
+_patch_text_setter(QLabel)
+_patch_text_setter(QAbstractButton)
+_patch_text_setter(QLineEdit)
+_patch_text_setter(QListWidgetItem)
+
+
+def _patch_property_setter(cls, name, prop):
+    original = getattr(cls, name)
+    _PATCHED[(cls.__name__, name)] = original
+
+    def setter(self, value, *args, **kwargs):
+        return original(self, _i18n_value(self, prop, value), *args, **kwargs)
+
+    setattr(cls, name, setter)
+
+
+_patch_property_setter(QWidget, "setWindowTitle", "_i18n_title_src")
+_patch_property_setter(QWidget, "setToolTip", "_i18n_tip_src")
+_patch_property_setter(QWidget, "setStatusTip", "_i18n_statustip_src")
+_patch_text_setter(QAction)
+
+_orig_combo_add = QComboBox.addItem
+_orig_combo_set = QComboBox.setItemText
+_PATCHED[("QComboBox", "addItem")] = _orig_combo_add
+_PATCHED[("QComboBox", "setItemText")] = _orig_combo_set
+
+
+def _combo_sources(combo):
+    return list(_get_i18n_source(combo, "_i18n_combo_src", []) or [])
+
+
+def combo_addItem(self, text, userData=None, *args, **kwargs):
+    if isinstance(text, str) and not I18N.applying:
+        sources = _combo_sources(self)
+        sources.append(text)
+        _set_i18n_source(self, "_i18n_combo_src", sources)
+        text = I18N.translate(text)
+    if userData is None and not args and not kwargs:
+        return _orig_combo_add(self, text)
+    return _orig_combo_add(self, text, userData, *args, **kwargs)
+
+
+def combo_setItemText(self, index, text):
+    if I18N.applying:
+        sources = _combo_sources(self)
+        if 0 <= index < len(sources):
+            text = I18N.translate(sources[index])
+    elif isinstance(text, str):
+        sources = _combo_sources(self)
+        while len(sources) <= index:
+            sources.append("")
+        sources[index] = text
+        _set_i18n_source(self, "_i18n_combo_src", sources)
+        text = I18N.translate(text)
+    return _orig_combo_set(self, index, text)
+
+
+QComboBox.addItem = combo_addItem
+QComboBox.setItemText = combo_setItemText
+
+_orig_list_add = QListWidget.addItem
+_orig_list_adds = QListWidget.addItems
+_PATCHED[("QListWidget", "addItem")] = _orig_list_add
+_PATCHED[("QListWidget", "addItems")] = _orig_list_adds
+_orig_item_setText = _PATCHED[("QListWidgetItem", "setText")]
+
+
+def list_addItem(self, item):
+    if isinstance(item, str):
+        value = I18N.translate(item)
+        real = QListWidgetItem(value)
+        _set_i18n_source(real, "_i18n_text_src", item)
+        return _orig_list_add(self, real)
+    if isinstance(item, QListWidgetItem) and _get_i18n_source(item, "_i18n_text_src") is None:
+        src = item.text()
+        _set_i18n_source(item, "_i18n_text_src", src)
+        _orig_item_setText(item, I18N.translate(src))
+    return _orig_list_add(self, item)
+
+
+def list_addItems(self, items):
+    for item in items:
+        self.addItem(item)
+
+
+QListWidget.addItem = list_addItem
+QListWidget.addItems = list_addItems
+
+_orig_menu_add = QMenu.addAction
+_PATCHED[("QMenu", "addAction")] = _orig_menu_add
+
+
+def menu_addAction(self, *args, **kwargs):
+    args = list(args)
+    for i, arg in enumerate(args):
+        if isinstance(arg, str):
+            args[i] = I18N.translate(arg)
+            break
+    if isinstance(kwargs.get("text"), str):
+        kwargs["text"] = I18N.translate(kwargs["text"])
+    return _orig_menu_add(self, *args, **kwargs)
+
+
+QMenu.addAction = menu_addAction
+
+for _box_name in ("warning", "information", "critical", "question"):
+    _orig_box = getattr(QMessageBox, _box_name)
+    _PATCHED[("QMessageBox", _box_name)] = _orig_box
+
+    def _make_box(orig):
+        def box(parent, title, text, *args, **kwargs):
+            return orig(parent, I18N.translate(title), I18N.translate(text), *args, **kwargs)
+        return box
+
+    setattr(QMessageBox, _box_name, _make_box(_orig_box))
+
+for _dialog_name in ("getOpenFileName", "getSaveFileName"):
+    _orig_dialog = getattr(QFileDialog, _dialog_name)
+    _PATCHED[("QFileDialog", _dialog_name)] = _orig_dialog
+
+    def _make_dialog(orig):
+        def dialog(*args, **kwargs):
+            args = list(args)
+            if len(args) > 1 and isinstance(args[1], str):
+                args[1] = I18N.translate(args[1])
+            if len(args) > 3 and isinstance(args[3], str):
+                args[3] = I18N.translate(args[3])
+            return orig(*args, **kwargs)
+        return dialog
+
+    setattr(QFileDialog, _dialog_name, _make_dialog(_orig_dialog))
+
+_orig_draw_text = QPainter.drawText
+_PATCHED[("QPainter", "drawText")] = _orig_draw_text
+
+
+def painter_drawText(self, *args, **kwargs):
+    args = tuple(I18N.translate(a) if isinstance(a, str) else a for a in args)
+    kwargs = {k: (I18N.translate(v) if isinstance(v, str) else v) for k, v in kwargs.items()}
+    return _orig_draw_text(self, *args, **kwargs)
+
+
+QPainter.drawText = painter_drawText
+
+
+def retranslate_all(app=None):
+    """按已保存的中文源文本，重新翻译当前界面上的所有控件。"""
+    app = app or QApplication.instance()
+    if app is None:
+        return
+    I18N.applying = True
+    getters = {
+        "setText": "text",
+        "setWindowTitle": "windowTitle",
+        "setToolTip": "toolTip",
+        "setStatusTip": "statusTip",
+    }
+    try:
+        for widget in app.allWidgets():
+            for prop, method in (
+                ("_i18n_text_src", "setText"),
+                ("_i18n_title_src", "setWindowTitle"),
+                ("_i18n_tip_src", "setToolTip"),
+                ("_i18n_statustip_src", "setStatusTip"),
+            ):
+                source = _get_i18n_source(widget, prop)
+                if source is None:
+                    getter = getters.get(method)
+                    if getter and hasattr(widget, getter):
+                        current = getattr(widget, getter)()
+                        if isinstance(current, str) and re.search(r"[一-鿿]", current):
+                            _set_i18n_source(widget, prop, current)
+                            source = current
+                if source is not None and hasattr(widget, method):
+                    getattr(widget, method)(source)
+            if isinstance(widget, QComboBox):
+                sources = _combo_sources(widget)
+                for index, source in enumerate(sources[:widget.count()]):
+                    widget.setItemText(index, source)
+            if isinstance(widget, QListWidget):
+                for index in range(widget.count()):
+                    item = widget.item(index)
+                    source = _get_i18n_source(item, "_i18n_text_src")
+                    if source is not None:
+                        item.setText(source)
+    finally:
+        I18N.applying = False
 
 
 def ffmpeg_failure(prefix: str, returncode: int, stderr: str, log_name: str, cmd=None) -> str:
@@ -211,8 +968,9 @@ def next_version_path(video_path: str) -> str:
         out_dir = Path("D:/MCFurnaceMerger/成品")
     out_dir.mkdir(parents=True, exist_ok=True)
     index = 1
+    label = I18N.translate("熔炼版")
     while True:
-        candidate = out_dir / f"{video.stem}（熔炼版【{index}】）.mp4"
+        candidate = out_dir / f"{video.stem}（{label}【{index}】）.mp4"
         if not candidate.exists():
             return str(candidate)
         index += 1
@@ -1144,6 +1902,7 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._build_player()
+        retranslate_all(QApplication.instance())
 
     # ---------- UI ----------
 
@@ -1171,7 +1930,26 @@ class MainWindow(QMainWindow):
         title = QLabel("⛏  熔炉合成台  <span style='color:#9a9a9a;font-size:11px;'>视频在上 · 音频在下 · 合成成片</span>")
         title.setTextFormat(Qt.RichText)
         title.setStyleSheet("font-family:'Microsoft YaHei';font-size:19px;font-weight:bold;color:#ffffff;")
-        root.addWidget(title)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(10)
+        header.addWidget(title, 1)
+        self.lang_btn = QPushButton("language")
+        self.lang_btn.setFixedWidth(92)
+        self.lang_btn.setToolTip("切换界面语言 / Switch language / Сменить язык")
+        lang_menu = QMenu(self)
+        self._lang_actions = []
+        for code in ("zh", "ja", "en", "ru"):
+            action = lang_menu.addAction(I18N.native_names[code])
+            action.setCheckable(True)
+            action.setChecked(code == I18N.current)
+            action.setData(code)
+            action.triggered.connect(lambda checked=False, value=code: self.set_language(value))
+            self._lang_actions.append(action)
+        self.lang_btn.setMenu(lang_menu)
+        header.addWidget(self.lang_btn)
+        root.addLayout(header)
 
         body = QHBoxLayout()
         body.setSpacing(6)
@@ -1417,6 +2195,18 @@ class MainWindow(QMainWindow):
 
         body.addWidget(right, 4)
         root.addLayout(body, 1)
+
+    def set_language(self, code: str):
+        """切换界面语言，保存偏好并即时刷新所有已创建的控件。"""
+        if code not in I18N.translations:
+            return
+        I18N.set(code)
+        save_language_setting(code)
+        retranslate_all(QApplication.instance())
+        for action in getattr(self, "_lang_actions", []):
+            action.setChecked(action.data() == code)
+        if self.last_output:
+            self.sub_source_combo.setItemText(2, f"成品视频 · {Path(self.last_output).name}")
 
     def _build_player(self):
         self.player = QMediaPlayer(self)
