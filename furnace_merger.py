@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QListWidget,
+    QListWidgetItem,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -1202,7 +1203,7 @@ class MainWindow(QMainWindow):
         sub_row.addWidget(self.sub_clear_btn)
         left_lay.addLayout(sub_row)
 
-        self.sub_range_hint = QLabel("区间识别：移动播放头到起点点“开始识别”，到终点点“停止识别”（结果追加到字幕轨）")
+        self.sub_range_hint = QLabel("区间识别：移动播放头到起点点“开始识别”，到终点点“停止识别”（结果追加到字幕轨）｜双击字幕文字可直接修改")
         self.sub_range_hint.setStyleSheet("color:#8a8a8a;font-size:10px;")
         left_lay.addWidget(self.sub_range_hint)
 
@@ -1212,7 +1213,12 @@ class MainWindow(QMainWindow):
             "QListWidget{background:#262626;border:2px solid #151515;color:#d8d8d8;"
             "font-family:'Microsoft YaHei';font-size:10px;}"
         )
-        self.subtitle_list.addItem("尚未识别字幕")
+        self.subtitle_list.setToolTip("双击字幕文字可直接修改；时间不变，修改后自动更新字幕轨和成品")
+        self.subtitle_list.itemDoubleClicked.connect(self.edit_subtitle_item)
+        self.subtitle_list.itemChanged.connect(self.on_subtitle_item_changed)
+        placeholder = QListWidgetItem("尚未识别字幕")
+        placeholder.setFlags(placeholder.flags() & ~Qt.ItemIsEditable)
+        self.subtitle_list.addItem(placeholder)
         left_lay.addWidget(self.subtitle_list)
 
         out_title = QLabel("④ 成品路径（自动按版本命名，原视频保留）")
@@ -1814,6 +1820,58 @@ class MainWindow(QMainWindow):
             self.video_width, self.video_height,
         )
 
+    @staticmethod
+    def subtitle_display(cue) -> str:
+        """字幕列表显示文本：保留完整文字，双击后可整段编辑。"""
+        return f"{ass_time(cue['start'])} → {ass_time(cue['end'])}  {cue.get('text', '')}"
+
+    def edit_subtitle_item(self, item):
+        """双击字幕条目进入行内编辑，只改文字，时间由显示文本保留。"""
+        row = self.subtitle_list.row(item)
+        if row < 0 or row >= len(self.subtitle_cues):
+            return
+        self.subtitle_list.editItem(item)
+        editor = self.subtitle_list.findChild(QLineEdit)
+        if editor is not None:
+            editor.setFocus()
+            editor.selectAll()
+
+    def on_subtitle_item_changed(self, item):
+        """行内编辑提交后，把新文字写回字幕数据并同步时间线与 ASS。"""
+        if self.subtitle_list.signalsBlocked():
+            return
+        row = self.subtitle_list.row(item)
+        if row < 0 or row >= len(self.subtitle_cues):
+            return
+
+        cue = self.subtitle_cues[row]
+        prefix = f"{ass_time(cue['start'])} → {ass_time(cue['end'])}  "
+        raw = item.text()
+        if raw.startswith(prefix):
+            new_text = raw[len(prefix):]
+        else:
+            matched = re.match(
+                r"^\s*\d+:\d{2}:\d{2}\.\d{2}\s*→\s*\d+:\d{2}:\d{2}\.\d{2}\s{2}(.*)$",
+                raw,
+            )
+            new_text = matched.group(1) if matched else raw
+        new_text = new_text.strip()
+
+        if not new_text:
+            self.subtitle_list.blockSignals(True)
+            item.setText(self.subtitle_display(cue))
+            self.subtitle_list.blockSignals(False)
+            self.status_label.setText("状态：字幕文字不能为空，已恢复原文")
+            return
+
+        cue["text"] = new_text
+        self.subtitle_list.blockSignals(True)
+        item.setText(self.subtitle_display(cue))
+        self.subtitle_list.blockSignals(False)
+        self.timeline.set_subtitle_cues(self.subtitle_cues)
+        self.rebuild_subtitle_ass()
+        self.status_label.setText(f"状态：已修改第 {row + 1} 条字幕文字")
+
     def apply_subtitle_cues(self, cues, message: str, append: bool = False):
         new_cues = list(cues or [])
         if append and self.subtitle_cues:
@@ -1822,11 +1880,16 @@ class MainWindow(QMainWindow):
             self.subtitle_cues = merged
         else:
             self.subtitle_cues = new_cues
+
+        self.subtitle_list.blockSignals(True)
         self.subtitle_list.clear()
         for cue in self.subtitle_cues:
-            self.subtitle_list.addItem(
-                f"{ass_time(cue['start'])} → {ass_time(cue['end'])}  {cue['text'][:34]}"
-            )
+            item = QListWidgetItem(self.subtitle_display(cue))
+            item.setFlags(item.flags() | Qt.ItemIsEditable)
+            item.setToolTip("双击修改文字，时间保持不变")
+            self.subtitle_list.addItem(item)
+        self.subtitle_list.blockSignals(False)
+
         self.timeline.set_subtitle_cues(self.subtitle_cues)
         self.rebuild_subtitle_ass()
         self.sub_burn_check.setEnabled(bool(self.subtitle_cues))
@@ -1983,7 +2046,9 @@ class MainWindow(QMainWindow):
         self.subtitle_cues = []
         self.subtitle_ass = ""
         self.subtitle_list.clear()
-        self.subtitle_list.addItem("尚未识别字幕")
+        placeholder = QListWidgetItem("尚未识别字幕")
+        placeholder.setFlags(placeholder.flags() & ~Qt.ItemIsEditable)
+        self.subtitle_list.addItem(placeholder)
         self.timeline.set_subtitle_cues([])
         self.status_label.setText("状态：字幕已清除")
 
