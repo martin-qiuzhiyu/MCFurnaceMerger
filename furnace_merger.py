@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -86,6 +87,32 @@ FFMPEG = ffmpeg_exe()
 NO_WINDOW = 0
 if sys.platform == "win32":
     NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
+def runtime_temp_dir() -> Path:
+    """返回当前运行环境下的 temp 目录（exe 与源码运行都在 D 盘项目侧）。"""
+    base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    target = base / "temp"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def ffmpeg_failure(prefix: str, returncode: int, stderr: str, log_name: str, cmd=None) -> str:
+    """把 ffmpeg 的真实错误暴露出来，并落盘完整日志方便排查。"""
+    lines = [line.strip() for line in (stderr or "").splitlines() if line.strip()]
+    detail = lines[-1] if lines else "ffmpeg 未输出错误详情"
+    log_path = runtime_temp_dir() / log_name
+    try:
+        body = (
+            f"returncode={returncode}\n\n"
+            f"command:\n{' '.join(str(x) for x in (cmd or []))}\n\n"
+            f"stderr:\n{stderr or ''}\n"
+        )
+        log_path.write_text(body, encoding="utf-8")
+        log_hint = f"\n完整日志：{log_path}"
+    except Exception:
+        log_hint = ""
+    return f"{prefix}（退出码 {returncode}）：{detail[:400]}{log_hint}"
 
 
 def probe_media(path: str):
@@ -175,11 +202,17 @@ def fmt_time(ms: float) -> str:
 
 
 def next_version_path(video_path: str) -> str:
-    """生成下一个版本文件名：原名（熔炼版【1】）.mp4 / 【2】.mp4 ..."""
+    """生成下一个版本文件名：原名（熔炼版【1】）.mp4 / 【2】.mp4 ...
+    源视频在 C 盘时，默认成品改存到 D:\\MCFurnaceMerger\\成品，避免写入 C 盘。"""
     video = Path(video_path)
+    out_dir = video.parent
+    drive = os.path.splitdrive(str(video.parent))[0].lower()
+    if drive == "c:" and Path("D:/").exists():
+        out_dir = Path("D:/MCFurnaceMerger/成品")
+    out_dir.mkdir(parents=True, exist_ok=True)
     index = 1
     while True:
-        candidate = video.with_name(f"{video.stem}（熔炼版【{index}】）.mp4")
+        candidate = out_dir / f"{video.stem}（熔炼版【{index}】）.mp4"
         if not candidate.exists():
             return str(candidate)
         index += 1
@@ -1071,7 +1104,8 @@ class MergeWorker(QThread):
                 return
             if attempt == 0 and re.search(r"codec|Invalid|non -|muxing", stderr, re.I):
                 continue
-            self.finished.emit(False, (stderr.strip().splitlines() or ["ffmpeg 合成失败"])[-1], self.output)
+            message = ffmpeg_failure("ffmpeg 合成失败", code, stderr, "merge_ffmpeg_error.log", cmd)
+            self.finished.emit(False, message, self.output)
             return
 
 
@@ -1508,6 +1542,17 @@ class MainWindow(QMainWindow):
         Path(output).parent.mkdir(parents=True, exist_ok=True)
         self.last_output = output
 
+        # 先停掉预览，避免播放器占用目标文件或临时预览文件
+        if self.player.playbackState() != QMediaPlayer.StoppedState:
+            self.player.stop()
+        if self.audio_preview.playbackState() != QMediaPlayer.StoppedState:
+            self.audio_preview.stop()
+
+        # 先写同目录临时成片，成功后原子替换；避免 ffmpeg 直接覆盖被占用的文件
+        staging = Path(output).parent / f".{Path(output).stem}.vfurnace-{uuid.uuid4().hex}.mp4"
+        self._merge_final_output = output
+        self._merge_staging_output = str(staging)
+
         if not self.audio_segments:
             self.audio_segments = [{
                 "source_start": 0.0,
@@ -1520,7 +1565,7 @@ class MainWindow(QMainWindow):
         self.worker = MergeWorker(
             self.video_path,
             self.audio_path,
-            output,
+            self._merge_staging_output,
             self.video_vol.value(),
             self.audio_vol.value(),
             self.has_video_audio,
@@ -1545,28 +1590,46 @@ class MainWindow(QMainWindow):
         self.arrow.set_active(False)
         self.start_btn.setEnabled(True)
         self.start_btn.setText("▶  开始合成")
+
+        produced = output
+        final = getattr(self, "_merge_final_output", output)
         if ok:
-            self.arrow.set_progress(1.0)
-            self.status_label.setText(f"状态：{message}（原视频已保留）→ {output}")
-            if not self.custom_output:
-                self.output_edit.setText(next_version_path(self.video_path))
-            self.open_btn.setEnabled(True)
-            self.open_btn2.setEnabled(True)
-            self.player.setSource(QUrl.fromLocalFile(output))
-            self.sub_source_combo.setItemText(2, f"成品视频 · {Path(output).name}")
-            self.player_stack.setCurrentIndex(1)
-            self.play_btn.setEnabled(True)
-            self.stop_btn.setEnabled(True)
-            self.seek_slider.setEnabled(True)
-            # 加载第一帧作为静态预览，然后停在开头
-            self.player.play()
-            QTimer.singleShot(900, self.player.pause)
-            QTimer.singleShot(950, lambda: self.seek_slider.setValue(0))
-        else:
+            try:
+                if Path(produced).resolve() != Path(final).resolve():
+                    Path(produced).replace(final)
+            except Exception as exc:
+                ok = False
+                message = f"成品写入失败：{exc}"
+
+        if not ok:
             self.arrow.set_progress(0.0)
             self.status_label.setText(f"状态：{message}")
             if message != "已取消":
                 QMessageBox.warning(self, "合成失败", message)
+            try:
+                if produced and produced != final and Path(produced).exists():
+                    Path(produced).unlink(missing_ok=True)
+            except Exception:
+                pass
+            return
+
+        output = final
+        self.arrow.set_progress(1.0)
+        self.status_label.setText(f"状态：{message}（原视频已保留）→ {output}")
+        if not self.custom_output:
+            self.output_edit.setText(next_version_path(self.video_path))
+        self.open_btn.setEnabled(True)
+        self.open_btn2.setEnabled(True)
+        self.player.setSource(QUrl.fromLocalFile(output))
+        self.sub_source_combo.setItemText(2, f"成品视频 · {Path(output).name}")
+        self.player_stack.setCurrentIndex(1)
+        self.play_btn.setEnabled(True)
+        self.stop_btn.setEnabled(True)
+        self.seek_slider.setEnabled(True)
+        # 加载第一帧作为静态预览，然后停在开头
+        self.player.play()
+        QTimer.singleShot(900, self.player.pause)
+        QTimer.singleShot(950, lambda: self.seek_slider.setValue(0))
 
     def open_output(self):
         path = self.last_output or self.output_edit.text()
@@ -1749,10 +1812,17 @@ class MainWindow(QMainWindow):
         """按当前片段编排渲染一份临时音频，供“从此刻播放”使用。"""
         if not self.audio_path:
             return ""
-        base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
-        temp_dir = base / "temp"
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        target = temp_dir / "arranged_preview.m4a"
+        if self.audio_preview.playbackState() != QMediaPlayer.StoppedState:
+            self.audio_preview.stop()
+        temp_dir = runtime_temp_dir()
+        old_preview = getattr(self, "preview_audio_path", "")
+        if old_preview:
+            try:
+                Path(old_preview).unlink(missing_ok=True)
+            except Exception:
+                pass
+        target = temp_dir / f"arranged_preview_{uuid.uuid4().hex}.m4a"
+        self.preview_audio_path = str(target)
         segments = self.audio_segments or [{
             "source_start": 0.0,
             "duration": max(self.audio_duration, 0.1),
@@ -1782,7 +1852,11 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "预览失败", f"无法生成编排预览：{exc}")
             return ""
         if result.returncode != 0 or not target.exists():
-            QMessageBox.warning(self, "预览失败", "音频编排预览生成失败")
+            message = ffmpeg_failure(
+                "音频编排预览生成失败", result.returncode, result.stderr,
+                "preview_ffmpeg_error.log", cmd,
+            )
+            QMessageBox.warning(self, "预览失败", message)
             return ""
         return str(target)
 
