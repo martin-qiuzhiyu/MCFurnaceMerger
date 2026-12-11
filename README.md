@@ -28,12 +28,12 @@
 到 [Releases](https://github.com/martin-qiuzhiyu/MCFurnaceMerger/releases/latest) 下载最新版：
 
 - `MCFurnaceMerger.exe`：单文件主程序，内置 ffmpeg 与语音识别模型，约 373 MB，下载后直接运行即可。
-- `MCFurnaceMerger_full.zip.001` ～ `.005`：完整包分卷（GitHub 单附件体积限制），包含主程序、源码、ffmpeg、模型、测试素材与桌面快捷方式。
+- `MCFurnaceMerger_full.zip.001` ～ `.004`：完整包分卷（GitHub 单附件体积限制），包含主程序、源码、ffmpeg、模型、测试素材与桌面快捷方式。
 
 完整包合并方法：把 5 个分卷放在同一个文件夹，在 Windows 终端执行：
 
 ```cmd
-copy /b MCFurnaceMerger_full.zip.001+MCFurnaceMerger_full.zip.002+MCFurnaceMerger_full.zip.003+MCFurnaceMerger_full.zip.004+MCFurnaceMerger_full.zip.005 MCFurnaceMerger_full.zip
+copy /b MCFurnaceMerger_full.zip.001+MCFurnaceMerger_full.zip.002+MCFurnaceMerger_full.zip.003+MCFurnaceMerger_full.zip.004 MCFurnaceMerger_full.zip
 ```
 
 解压后双击 `MCFurnaceMerger.exe` 即可。适用系统：Windows 10 / 11 64 位。exe 内置运行库，无需额外安装 Python 或 ffmpeg。
