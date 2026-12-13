@@ -2219,6 +2219,8 @@ class MainWindow(QMainWindow):
         self.audio_preview = QMediaPlayer(self)
         self.audio_preview_output = QAudioOutput(self)
         self.audio_preview.setAudioOutput(self.audio_preview_output)
+        self.audio_preview.positionChanged.connect(self.on_audio_preview_position)
+        self.audio_preview.playbackStateChanged.connect(self.on_audio_preview_state)
 
         self.play_btn.clicked.connect(self.toggle_play)
         self.stop_btn.clicked.connect(self.stop_play)
@@ -2431,17 +2433,25 @@ class MainWindow(QMainWindow):
         if Path(path).exists():
             os.startfile(str(Path(path).parent))  # noqa: S606
 
+    def stop_audio_preview(self):
+        """停止独立的音频预览播放器，避免切分/裁剪后旧编排继续发声。"""
+        if self.audio_preview is not None and self.audio_preview.playbackState() != QMediaPlayer.StoppedState:
+            self.audio_preview.stop()
+
     def toggle_play(self):
+        self.stop_audio_preview()
         if self.player.playbackState() == QMediaPlayer.PlayingState:
             self.player.pause()
         else:
             self.player.play()
 
     def stop_play(self):
+        self.stop_audio_preview()
         self.player.stop()
         self.seek_slider.setValue(0)
 
     def seek_to(self, value: int):
+        self.stop_audio_preview()
         if self.player.duration() > 0:
             self.player.setPosition(int(self.player.duration() * value / 1000))
 
@@ -2459,7 +2469,30 @@ class MainWindow(QMainWindow):
         self.time_label.setText(f"00:00 / {fmt_time(duration)}")
 
     def on_playback_state(self, state):
+        if state == QMediaPlayer.PlayingState:
+            self.stop_audio_preview()
         self.play_btn.setText("⏸ 暂停" if state == QMediaPlayer.PlayingState else "▶ 播放")
+
+    def on_audio_preview_position(self, pos: int):
+        """音频预览播放时驱动时间线播放头，与声音保持同步。"""
+        if self.audio_preview is None or self.audio_preview.playbackState() != QMediaPlayer.PlayingState:
+            return
+        self.playhead = pos / 1000.0
+        self.timeline.set_playhead(self.playhead)
+        duration = self.audio_preview.duration()
+        self.time_label.setText(
+            f"{fmt_time(pos)} / {fmt_time(duration if duration > 0 else self.duration * 1000)}"
+        )
+
+    def on_audio_preview_state(self, state):
+        """音频预览停止/播完时复位播放按钮，避免按钮卡在暂停。"""
+        if state == QMediaPlayer.PlayingState:
+            # 与视频播放器互斥：音频预览播放时停掉视频
+            if self.player.playbackState() == QMediaPlayer.PlayingState:
+                self.player.pause()
+            self.play_btn.setText("⏸ 暂停")
+        elif state == QMediaPlayer.StoppedState:
+            self.play_btn.setText("▶ 播放")
 
     # ---------- 轨道编辑 ----------
 
@@ -2493,6 +2526,7 @@ class MainWindow(QMainWindow):
         self.apply_segments("已重做")
 
     def apply_segments(self, message: str):
+        self.stop_audio_preview()
         self.timeline.set_segments(self.audio_segments)
         self.update_edit_buttons()
         self.status_label.setText(
@@ -2544,6 +2578,7 @@ class MainWindow(QMainWindow):
         self.duplicate_segment()
 
     def on_timeline_seek(self, seconds: float):
+        self.stop_audio_preview()
         self.playhead = max(0.0, seconds)
         self.timeline.set_playhead(self.playhead)
         if not self.player.source().isEmpty() and self.player.duration() > 0:
@@ -2552,6 +2587,8 @@ class MainWindow(QMainWindow):
             self.time_label.setText(f"{fmt_time(self.playhead * 1000)} / {fmt_time(self.duration * 1000)}")
 
     def on_segments_changed(self):
+        # 拖动裁剪把手改变片段后，旧的编排预览已失效，立即停声
+        self.stop_audio_preview()
         if self.audio_segments:
             self.update_edit_buttons()
             self.status_label.setText(f"状态：音频轨已编排为 {len(self.audio_segments)} 段")
@@ -2621,11 +2658,10 @@ class MainWindow(QMainWindow):
         filt, out_label = arranged_audio_filter(
             segments, self.audio_vol.value(), audio_pad="0:a", video_pad=None, pad=False
         )
-        total = max(
-            self.duration,
-            max((s["timeline_start"] + s["duration"] for s in segments), default=0.0),
-            0.5,
-        )
+        # 预览时长取音频片段实际的最晚结束位置，视频仅作为下限之一，
+        # 这样把音频切短后预览不会再用整段视频时长把声音拖长
+        audio_end = max((s["timeline_start"] + s["duration"] for s in segments), default=0.0)
+        total = max(audio_end, 0.5)
         cmd = [
             FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
             "-i", self.audio_path, "-filter_complex", filt,
@@ -2654,14 +2690,15 @@ class MainWindow(QMainWindow):
         if not self.audio_path:
             QMessageBox.warning(self, "缺少音频", "请先选择音频文件")
             return
-        if self.player.playbackState() == QMediaPlayer.PlayingState:
-            self.player.pause()
+        # 与视频播放器互斥：音频预览播放前彻底停掉视频，避免画面停住却仍有残留声音
+        if self.player.playbackState() != QMediaPlayer.StoppedState:
+            self.player.stop()
+        # 每次都按最新片段重新渲染，确保切分/裁剪后的编排立即生效
         path = self.render_preview_audio()
         if not path:
             return
         source = QUrl.fromLocalFile(path)
-        if self.audio_preview.source().toString() != source.toString():
-            self.audio_preview.setSource(source)
+        self.audio_preview.setSource(source)
         t = max(0.0, min(self.playhead, self.audio_duration))
         self.audio_preview.setPosition(int(t * 1000))
         self.audio_preview.play()
